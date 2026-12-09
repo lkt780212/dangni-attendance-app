@@ -1,26 +1,35 @@
-const TEACHER_CLASS_DEFAULT = {
-  classId: "class-1-1",
-  className: "1학년 1반",
-  joinCode: "1-1",
-  lateCutoffTime: "08:30"
-};
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
+  onSnapshot
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {
+  firebaseConfig,
+  CLASS_ID,
+  DEFAULT_CLASS_DOC,
+  INITIAL_STUDENTS
+} from "./firebase-config.js";
 
-const INITIAL_STUDENTS = [
-  { id: "s1", number: 1, name: "김민준", pin: "1111" },
-  { id: "s2", number: 2, name: "이서연", pin: "2222" },
-  { id: "s3", number: 3, name: "박도윤", pin: "3333" },
-  { id: "s4", number: 4, name: "최지우", pin: "4444" }
-];
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
 
-const KEYS = {
-  CUTOFF: "att_late_cutoff",
-  BOUND_STUDENT: "att_bound_student",
-  DEVICE_ID: "att_device_id",
-  LOGS: "att_logs",
-  STUDENTS: "att_students"
-};
+const classRef = doc(db, "classes", CLASS_ID);
+const studentsCol = collection(db, "students");
+const logsCol = collection(db, "attendanceLogs");
 
 let currentFilter = "all";
+let classData = { ...DEFAULT_CLASS_DOC };
+let studentsList = [];
+let logsForSelectedDate = [];
+let unsubscribeLogs = null;
 
 function getTodayStr(date = new Date()) {
   const y = date.getFullYear();
@@ -34,40 +43,6 @@ function formatTimeHMS(date = new Date()) {
   const mm = String(date.getMinutes()).padStart(2, "0");
   const ss = String(date.getSeconds()).padStart(2, "0");
   return `${hh}:${mm}:${ss}`;
-}
-
-function getStudents() {
-  const raw = localStorage.getItem(KEYS.STUDENTS);
-  if (!raw) {
-    localStorage.setItem(KEYS.STUDENTS, JSON.stringify(INITIAL_STUDENTS));
-    return [...INITIAL_STUDENTS];
-  }
-  return JSON.parse(raw).sort((a, b) => Number(a.number) - Number(b.number));
-}
-
-function saveStudents(list) {
-  const sorted = [...list].sort((a, b) => Number(a.number) - Number(b.number));
-  localStorage.setItem(KEYS.STUDENTS, JSON.stringify(sorted));
-}
-
-function getCutoffTime() {
-  return localStorage.getItem(KEYS.CUTOFF) || TEACHER_CLASS_DEFAULT.lateCutoffTime;
-}
-
-function setCutoffTime(timeStr) {
-  localStorage.setItem(KEYS.CUTOFF, timeStr);
-}
-
-function getLogs() {
-  return JSON.parse(localStorage.getItem(KEYS.LOGS) || "[]");
-}
-
-function saveLogs(logs) {
-  localStorage.setItem(KEYS.LOGS, JSON.stringify(logs));
-}
-
-function getBoundInfo() {
-  return JSON.parse(localStorage.getItem(KEYS.BOUND_STUDENT) || "null");
 }
 
 // DOM 요소
@@ -98,8 +73,24 @@ function renderBadge(status) {
   return `<span class="badge b-none">미등교</span>`;
 }
 
+// 최초 실행 시 반 문서 및 기본 학생 명단이 없으면 생성
+async function ensureInitialSeed() {
+  const classSnap = await getDoc(classRef);
+  if (!classSnap.exists()) {
+    await setDoc(classRef, DEFAULT_CLASS_DOC);
+  }
+
+  for (const st of INITIAL_STUDENTS) {
+    const sRef = doc(db, "students", st.id);
+    const sSnap = await getDoc(sRef);
+    if (!sSnap.exists()) {
+      await setDoc(sRef, { ...st, classId: CLASS_ID });
+    }
+  }
+}
+
 // 학생 추가 및 저장
-addStudentBtn.addEventListener("click", () => {
+addStudentBtn.addEventListener("click", async () => {
   const num = Number(newStudentNumber.value);
   const name = newStudentName.value.trim();
   const pin = newStudentPin.value.trim();
@@ -116,64 +107,50 @@ addStudentBtn.addEventListener("click", () => {
     teacherMsg.textContent = "초기 PIN은 숫자 4자리로 입력해 주세요.";
     return;
   }
-
-  const students = getStudents();
-  if (students.some((s) => Number(s.number) === num)) {
+  if (studentsList.some((s) => Number(s.number) === num)) {
     teacherMsg.textContent = `${num}번 학생이 이미 등록되어 있습니다.`;
     return;
   }
 
-  students.push({
-    id: "s-" + Date.now(),
+  const studentId = `s-${Date.now()}`;
+  await setDoc(doc(db, "students", studentId), {
+    id: studentId,
+    classId: CLASS_ID,
     number: num,
     name,
-    pin
+    pin,
+    deviceId: ""
   });
 
-  saveStudents(students);
   newStudentNumber.value = "";
   newStudentName.value = "";
   newStudentPin.value = "";
-  teacherMsg.textContent = `${num}번 ${name} 학생이 명단에 저장되었습니다.`;
-  renderDashboard();
+  teacherMsg.textContent = `${num}번 ${name} 학생이 Firestore 명단에 저장되었습니다.`;
 });
 
 // 학생 삭제
-window.handleDeleteStudent = function (studentId) {
-  const students = getStudents();
-  const target = students.find((s) => s.id === studentId);
+window.handleDeleteStudent = async function (studentId) {
+  const target = studentsList.find((s) => s.id === studentId);
   if (!target) return;
 
-  const updated = students.filter((s) => s.id !== studentId);
-  saveStudents(updated);
-
-  const boundInfo = getBoundInfo();
-  if (boundInfo && boundInfo.studentId === studentId) {
-    localStorage.removeItem(KEYS.BOUND_STUDENT);
-  }
-
+  await deleteDoc(doc(db, "students", studentId));
   teacherMsg.textContent = `${target.number}번 ${target.name} 학생이 명단에서 삭제되었습니다.`;
-  renderDashboard();
 };
 
 // 담임 수동 출석 처리
-window.handleManualCheck = function (studentId) {
+window.handleManualCheck = async function (studentId) {
   const selectedDate = datePicker.value || getTodayStr();
-  const student = getStudents().find((s) => s.id === studentId);
+  const student = studentsList.find((s) => s.id === studentId);
   if (!student) return;
-
-  const logs = getLogs();
-  const existingIdx = logs.findIndex(
-    (l) => l.studentId === studentId && l.date === selectedDate
-  );
 
   const now = new Date();
   const checkedTime = formatTimeHMS(now);
-  const cutoff = getCutoffTime();
+  const cutoff = classData.lateCutoffTime || DEFAULT_CLASS_DOC.lateCutoffTime;
+  const logDocId = `${CLASS_ID}_${selectedDate}_${student.id}`;
 
-  const newLog = {
-    logId: "log-" + Date.now(),
-    classId: TEACHER_CLASS_DEFAULT.classId,
+  await setDoc(doc(db, "attendanceLogs", logDocId), {
+    logId: logDocId,
+    classId: CLASS_ID,
     studentId: student.id,
     studentNumber: student.number,
     studentName: student.name,
@@ -183,33 +160,20 @@ window.handleManualCheck = function (studentId) {
     status: "manual",
     appliedCutoffTime: cutoff,
     checkedByDeviceId: "teacher-manual"
-  };
+  });
 
-  if (existingIdx >= 0) {
-    logs[existingIdx] = newLog;
-  } else {
-    logs.push(newLog);
-  }
-
-  saveLogs(logs);
   teacherMsg.textContent = `${student.number}번 ${student.name} 학생을 ${checkedTime}에 수동 체크했습니다.`;
-  renderDashboard();
 };
 
 // 등록된 기기 초기화
-window.handleResetDevice = function (studentId) {
-  const student = getStudents().find((s) => s.id === studentId);
-  const boundInfo = getBoundInfo();
-
-  if (boundInfo && boundInfo.studentId === studentId) {
-    localStorage.removeItem(KEYS.BOUND_STUDENT);
-  }
+window.handleResetDevice = async function (studentId) {
+  const student = studentsList.find((s) => s.id === studentId);
+  await updateDoc(doc(db, "students", studentId), { deviceId: "" });
   teacherMsg.textContent = `${student ? `${student.number}번 ${student.name}` : "학생"}의 기기 등록이 초기화되었습니다.`;
-  renderDashboard();
 };
 
-function renderRosterTable(students) {
-  studentRosterBody.innerHTML = students
+function renderRosterTable() {
+  studentRosterBody.innerHTML = studentsList
     .map(
       (st) => `
       <tr>
@@ -226,25 +190,24 @@ function renderRosterTable(students) {
 }
 
 function renderDashboard() {
-  const selectedDate = datePicker.value || getTodayStr();
-  const cutoff = getCutoffTime();
-  cutoffInput.value = cutoff;
+  classTitle.textContent = `${classData.className || DEFAULT_CLASS_DOC.className} 출석 현황판`;
+  joinCodeText.textContent = classData.joinCode || DEFAULT_CLASS_DOC.joinCode;
+  if (document.activeElement !== cutoffInput) {
+    cutoffInput.value = classData.lateCutoffTime || DEFAULT_CLASS_DOC.lateCutoffTime;
+  }
 
-  const students = getStudents();
-  renderRosterTable(students);
+  renderRosterTable();
 
-  const logsForDate = getLogs().filter((l) => l.date === selectedDate);
-  const boundInfo = getBoundInfo();
+  const cutoff = classData.lateCutoffTime || DEFAULT_CLASS_DOC.lateCutoffTime;
 
-  const rowsData = students.map((st) => {
-    const log = logsForDate.find((l) => l.studentId === st.id);
-    const isBoundHere = boundInfo && boundInfo.studentId === st.id;
+  const rowsData = studentsList.map((st) => {
+    const log = logsForSelectedDate.find((l) => l.studentId === st.id);
     return {
       student: st,
       status: log ? log.status : "none",
       checkedTime: log ? log.checkedTime : "-",
       appliedCutoffTime: log ? log.appliedCutoffTime : cutoff,
-      deviceLabel: isBoundHere ? boundInfo.deviceId : "미등록"
+      deviceLabel: st.deviceId ? st.deviceId : "미등록"
     };
   });
 
@@ -296,14 +259,29 @@ function renderDashboard() {
     .join("");
 }
 
-saveCutoffBtn.addEventListener("click", () => {
+function subscribeLogsForDate(selectedDate) {
+  if (unsubscribeLogs) unsubscribeLogs();
+  const q = query(
+    logsCol,
+    where("classId", "==", CLASS_ID),
+    where("date", "==", selectedDate)
+  );
+  unsubscribeLogs = onSnapshot(q, (snap) => {
+    logsForSelectedDate = snap.docs.map((d) => d.data());
+    renderDashboard();
+  });
+}
+
+saveCutoffBtn.addEventListener("click", async () => {
   if (!cutoffInput.value) return;
-  setCutoffTime(cutoffInput.value);
-  teacherMsg.textContent = `지각 기준 시각이 ${cutoffInput.value}으로 저장되었습니다.`;
-  renderDashboard();
+  await updateDoc(classRef, { lateCutoffTime: cutoffInput.value });
+  teacherMsg.textContent = `지각 기준 시각이 ${cutoffInput.value}으로 Firestore에 저장되었습니다.`;
 });
 
-datePicker.addEventListener("change", renderDashboard);
+datePicker.addEventListener("change", () => {
+  subscribeLogsForDate(datePicker.value || getTodayStr());
+});
+
 refreshBtn.addEventListener("click", renderDashboard);
 
 document.querySelectorAll(".btn-filter[data-filter]").forEach((btn) => {
@@ -315,16 +293,25 @@ document.querySelectorAll(".btn-filter[data-filter]").forEach((btn) => {
   });
 });
 
-window.addEventListener("storage", (e) => {
-  if (Object.values(KEYS).includes(e.key)) {
-    renderDashboard();
-  }
-});
+(async function initTeacher() {
+  const today = getTodayStr();
+  datePicker.value = today;
+  await ensureInitialSeed();
 
-(function initTeacher() {
-  classTitle.textContent = `${TEACHER_CLASS_DEFAULT.className} 출석 현황판`;
-  joinCodeText.textContent = TEACHER_CLASS_DEFAULT.joinCode;
-  datePicker.value = getTodayStr();
-  cutoffInput.value = getCutoffTime();
-  renderDashboard();
+  onSnapshot(classRef, (snap) => {
+    if (snap.exists()) {
+      classData = { ...DEFAULT_CLASS_DOC, ...snap.data() };
+      renderDashboard();
+    }
+  });
+
+  const sq = query(studentsCol, where("classId", "==", CLASS_ID));
+  onSnapshot(sq, (snap) => {
+    studentsList = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => Number(a.number) - Number(b.number));
+    renderDashboard();
+  });
+
+  subscribeLogsForDate(today);
 })();
