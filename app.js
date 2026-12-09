@@ -2,7 +2,6 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import {
   getFirestore,
   doc,
-  getDoc,
   setDoc,
   updateDoc,
   collection,
@@ -12,14 +11,14 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
   firebaseConfig,
-  CLASS_ID,
-  DEFAULT_CLASS_DOC
+  SCHOOL_GEO,
+  DEFAULT_CLASSES
 } from "./firebase-config.js";
 
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 
-const classRef = doc(db, "classes", CLASS_ID);
+const classesCol = collection(db, "classes");
 const studentsCol = collection(db, "students");
 const logsCol = collection(db, "attendanceLogs");
 
@@ -28,7 +27,7 @@ const STORAGE_KEYS = {
   BOUND_STUDENT_ID: "att_bound_student_id"
 };
 
-let classData = { ...DEFAULT_CLASS_DOC };
+let classesList = [...DEFAULT_CLASSES];
 let studentsList = [];
 let todayLogDoc = null;
 let isWithinSchool = false;
@@ -92,8 +91,15 @@ const locationStatus = document.getElementById("locationStatus");
 const todayStatus = document.getElementById("todayStatus");
 const checkinBtn = document.getElementById("checkinBtn");
 const refreshLocBtn = document.getElementById("refreshLocBtn");
-const resetLocalBtn = document.getElementById("resetLocalBtn");
 const checkinMsg = document.getElementById("checkinMsg");
+
+function getClassById(classId) {
+  return classesList.find((c) => c.classId === classId || c.id === classId) || null;
+}
+
+function getClassByJoinCode(code) {
+  return classesList.find((c) => String(c.joinCode).trim() === code.trim()) || null;
+}
 
 function getBoundStudent() {
   const boundId = localStorage.getItem(STORAGE_KEYS.BOUND_STUDENT_ID);
@@ -106,49 +112,64 @@ function populateStudentSelectByCode() {
   const prevSelected = studentSelect.value;
   studentSelect.innerHTML = "";
 
-  if (code === (classData.joinCode || DEFAULT_CLASS_DOC.joinCode)) {
-    const defaultOpt = document.createElement("option");
-    defaultOpt.value = "";
-    defaultOpt.textContent = "번호와 이름을 선택하세요";
-    studentSelect.appendChild(defaultOpt);
-
-    if (studentsList.length === 0) {
-      const emptyOpt = document.createElement("option");
-      emptyOpt.value = "";
-      emptyOpt.textContent = "등록된 학생 명단이 없습니다";
-      studentSelect.appendChild(emptyOpt);
-      return;
-    }
-
-    studentsList.forEach((st) => {
-      const opt = document.createElement("option");
-      opt.value = st.id;
-      opt.textContent = `${st.number}번 ${st.name}`;
-      if (st.id === prevSelected) opt.selected = true;
-      studentSelect.appendChild(opt);
-    });
-    registerMsg.textContent = "";
-  } else {
+  if (!code) {
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = "일치하는 반 코드가 없습니다 (테스트 코드: 1-1)";
+    opt.textContent = "먼저 반 코드를 입력해 주세요";
     studentSelect.appendChild(opt);
+    return;
   }
+
+  const matchedClass = getClassByJoinCode(code);
+  if (!matchedClass) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "일치하는 반 코드가 없습니다 (예: 1-1, 2-1, 3-1)";
+    studentSelect.appendChild(opt);
+    return;
+  }
+
+  const classStudents = studentsList
+    .filter((s) => s.classId === matchedClass.classId)
+    .sort((a, b) => Number(a.number) - Number(b.number));
+
+  const defaultOpt = document.createElement("option");
+  defaultOpt.value = "";
+  defaultOpt.textContent = `${matchedClass.className} 학생을 선택하세요`;
+  studentSelect.appendChild(defaultOpt);
+
+  if (classStudents.length === 0) {
+    const emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = "등록된 학생 명단이 없습니다";
+    studentSelect.appendChild(emptyOpt);
+    return;
+  }
+
+  classStudents.forEach((st) => {
+    const opt = document.createElement("option");
+    opt.value = st.id;
+    opt.textContent = `${st.number}번 ${st.name}`;
+    if (st.id === prevSelected) opt.selected = true;
+    studentSelect.appendChild(opt);
+  });
+  registerMsg.textContent = "";
 }
 
 joinCodeInput.addEventListener("input", populateStudentSelectByCode);
 
 registerBtn.addEventListener("click", async () => {
   const code = joinCodeInput.value.trim();
+  const matchedClass = getClassByJoinCode(code);
   const selectedId = studentSelect.value;
   const pin = pinInput.value.trim();
 
-  if (code !== (classData.joinCode || DEFAULT_CLASS_DOC.joinCode)) {
+  if (!matchedClass) {
     registerMsg.textContent = "반 코드를 다시 확인해 주세요.";
     return;
   }
 
-  const student = studentsList.find((s) => s.id === selectedId);
+  const student = studentsList.find((s) => s.id === selectedId && s.classId === matchedClass.classId);
   if (!student) {
     registerMsg.textContent = "학생을 선택해 주세요.";
     return;
@@ -178,9 +199,9 @@ function checkLocation() {
     return;
   }
 
-  const targetLat = classData.schoolLat ?? DEFAULT_CLASS_DOC.schoolLat;
-  const targetLng = classData.schoolLng ?? DEFAULT_CLASS_DOC.schoolLng;
-  const radiusMeters = classData.radiusMeters ?? DEFAULT_CLASS_DOC.radiusMeters;
+  const targetLat = SCHOOL_GEO.schoolLat;
+  const targetLng = SCHOOL_GEO.schoolLng;
+  const radiusMeters = SCHOOL_GEO.radiusMeters;
 
   navigator.geolocation.getCurrentPosition(
     (pos) => {
@@ -212,7 +233,8 @@ function updateCheckinButtonState() {
   const boundStudent = getBoundStudent();
   if (!boundStudent) return;
 
-  const cutoff = classData.lateCutoffTime || DEFAULT_CLASS_DOC.lateCutoffTime;
+  const cls = getClassById(boundStudent.classId);
+  const cutoff = (cls && cls.lateCutoffTime) || "08:30";
   cutoffDisplay.textContent = cutoff;
 
   if (todayLogDoc) {
@@ -247,16 +269,17 @@ checkinBtn.addEventListener("click", async () => {
     return;
   }
 
+  const cls = getClassById(boundStudent.classId);
   const now = new Date();
   const todayStr = getTodayStr(now);
-  const appliedCutoffTime = classData.lateCutoffTime || DEFAULT_CLASS_DOC.lateCutoffTime;
+  const appliedCutoffTime = (cls && cls.lateCutoffTime) || "08:30";
   const status = judgeAttendanceStatus(now, appliedCutoffTime);
   const checkedTime = formatTimeHMS(now);
-  const logDocId = `${CLASS_ID}_${todayStr}_${boundStudent.id}`;
+  const logDocId = `${boundStudent.classId}_${todayStr}_${boundStudent.id}`;
 
   const logPayload = {
     logId: logDocId,
-    classId: CLASS_ID,
+    classId: boundStudent.classId,
     studentId: boundStudent.id,
     studentNumber: boundStudent.number,
     studentName: boundStudent.name,
@@ -277,24 +300,13 @@ checkinBtn.addEventListener("click", async () => {
 
 refreshLocBtn.addEventListener("click", checkLocation);
 
-resetLocalBtn.addEventListener("click", async () => {
-  const boundId = localStorage.getItem(STORAGE_KEYS.BOUND_STUDENT_ID);
-  if (boundId) {
-    await updateDoc(doc(db, "students", boundId), { deviceId: "" }).catch(() => {});
-  }
-  localStorage.removeItem(STORAGE_KEYS.BOUND_STUDENT_ID);
-  registerMsg.textContent = "";
-  checkinMsg.textContent = "";
-  syncViewState();
-});
-
-function subscribeTodayLog(studentId) {
+function subscribeTodayLog(student) {
   if (unsubscribeTodayLog) unsubscribeTodayLog();
   const todayStr = getTodayStr();
   const q = query(
     logsCol,
-    where("classId", "==", CLASS_ID),
-    where("studentId", "==", studentId),
+    where("classId", "==", student.classId),
+    where("studentId", "==", student.id),
     where("date", "==", todayStr)
   );
   unsubscribeTodayLog = onSnapshot(q, (snap) => {
@@ -308,10 +320,12 @@ function syncViewState() {
   const currentDeviceId = getOrCreateDeviceId();
 
   if (boundStudent && boundStudent.deviceId === currentDeviceId) {
+    const cls = getClassById(boundStudent.classId);
+    const classLabel = (cls && cls.className) || boundStudent.classId;
     registerView.classList.add("hidden");
     checkinView.classList.remove("hidden");
-    studentSummary.textContent = `${classData.className || DEFAULT_CLASS_DOC.className} · ${boundStudent.number}번 ${boundStudent.name}`;
-    subscribeTodayLog(boundStudent.id);
+    studentSummary.textContent = `${classLabel} · ${boundStudent.number}번 ${boundStudent.name}`;
+    subscribeTodayLog(boundStudent);
     updateCheckinButtonState();
     checkLocation();
   } else {
@@ -326,23 +340,20 @@ function syncViewState() {
   }
 }
 
-(async function initStudent() {
+(function initStudent() {
   getOrCreateDeviceId();
 
-  const snap = await getDoc(classRef);
-  if (snap.exists()) {
-    classData = { ...DEFAULT_CLASS_DOC, ...snap.data() };
-  }
-
-  onSnapshot(classRef, (cSnap) => {
-    if (cSnap.exists()) {
-      classData = { ...DEFAULT_CLASS_DOC, ...cSnap.data() };
+  onSnapshot(classesCol, (cSnap) => {
+    if (!cSnap.empty) {
+      classesList = cSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (!registerView.classList.contains("hidden") && joinCodeInput.value.trim()) {
+        populateStudentSelectByCode();
+      }
       updateCheckinButtonState();
     }
   });
 
-  const sq = query(studentsCol, where("classId", "==", CLASS_ID));
-  onSnapshot(sq, (sSnap) => {
+  onSnapshot(studentsCol, (sSnap) => {
     studentsList = sSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => Number(a.number) - Number(b.number));
