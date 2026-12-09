@@ -13,7 +13,7 @@
       color: #0f172a;
     }
     .container {
-      max-width: 1080px;
+      max-width: 1140px;
       margin: 0 auto;
     }
     .header-card, .panel {
@@ -42,7 +42,7 @@
       color: #64748b;
       font-size: 14px;
     }
-    .cutoff-box {
+    .cutoff-box, .class-add-box {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -56,11 +56,12 @@
       font-size: 13px;
       font-weight: 700;
     }
-    input[type="time"], input[type="date"], input[type="number"], input[type="text"] {
+    input[type="time"], input[type="date"], input[type="number"], input[type="text"], select {
       padding: 8px 10px;
       border: 1px solid #cbd5e1;
       border-radius: 8px;
       font-size: 14px;
+      background: #fff;
     }
     .summary-grid {
       display: grid;
@@ -105,7 +106,7 @@
       margin-bottom: 14px;
     }
     .student-form input[type="number"] {
-      width: 90px;
+      width: 95px;
     }
     .student-form input[type="text"] {
       width: 160px;
@@ -113,7 +114,7 @@
     button {
       border: none;
       border-radius: 8px;
-      padding: 8px 12px;
+      padding: 8px 11px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
@@ -134,11 +135,15 @@
       background: #16a34a;
       color: #fff;
     }
+    .btn-uncheck {
+      background: #fef3c7;
+      color: #92400e;
+    }
     .btn-reset-dev, .btn-delete {
       background: #fee2e2;
       color: #b91c1c;
     }
-    .btn-manual:disabled, .btn-reset-dev:disabled {
+    .btn-manual:disabled, .btn-uncheck:disabled, .btn-reset-dev:disabled {
       opacity: 0.45;
       cursor: not-allowed;
     }
@@ -202,11 +207,16 @@
     <div class="header-card">
       <div class="top-row">
         <div>
-          <h1 id="classTitle">1학년 1반 출석 현황판</h1>
-          <div class="sub">반 코드: <strong id="joinCodeText">1-1</strong> · 학생이 체크한 시각과 지각 여부가 반영됩니다.</div>
+          <h1 id="classTitle">전체 학년 출석 현황판</h1>
+          <div class="sub">반 코드: <strong id="joinCodeText">전체</strong> · 학년/반을 선택하거나 전체 학년을 함께 조회할 수 있습니다.</div>
         </div>
 
         <div class="cutoff-box">
+          <label for="classSelect">조회 범위</label>
+          <select id="classSelect">
+            <option value="ALL">전체 학년 (모든 반)</option>
+          </select>
+
           <label for="datePicker">조회일</label>
           <input id="datePicker" type="date" />
 
@@ -252,6 +262,7 @@
       <table>
         <thead>
           <tr>
+            <th>학년·반</th>
             <th>번호</th>
             <th>이름</th>
             <th>출석 상태</th>
@@ -265,14 +276,24 @@
       </table>
     </div>
 
-    <!-- 우리 반 학생 명단 저장·관리 영역 -->
+    <!-- 학급 추가 및 학생 명단 저장·관리 영역 -->
     <div class="panel">
-      <h2>우리 반 학생 명단 관리</h2>
+      <h2>학급 및 학생 명단 관리</h2>
       <div class="sub" style="margin-bottom: 12px;">
-        학생을 추가하거나 삭제하면 저장되며, 학생 기기 등록 화면 명단에도 반영됩니다.
+        특정 반을 선택한 뒤 학생을 추가·삭제하거나, 새 반을 추가해 전교 단위로 확장할 수 있습니다.
+      </div>
+
+      <div class="class-add-box" style="margin-bottom: 12px;">
+        <input id="newGradeInput" type="number" min="1" max="3" placeholder="학년 (예: 1)" style="width: 110px;" />
+        <input id="newClassNumInput" type="number" min="1" max="20" placeholder="반 (예: 3)" style="width: 100px;" />
+        <input id="newJoinCodeInput" type="text" placeholder="반 코드 (예: 1-3)" style="width: 130px;" />
+        <button id="addClassBtn" class="btn-add">새 반 추가</button>
       </div>
 
       <div class="student-form">
+        <select id="rosterClassSelect">
+          <option value="class-1-1">1학년 1반</option>
+        </select>
         <input id="newStudentNumber" type="number" min="1" placeholder="번호 (예: 5)" />
         <input id="newStudentName" type="text" placeholder="이름 (예: 정수아)" />
         <input id="newStudentPin" type="text" maxlength="4" placeholder="초기 PIN 4자리 (예: 5555)" style="width: 170px;" />
@@ -282,6 +303,7 @@
       <table>
         <thead>
           <tr>
+            <th>학년·반</th>
             <th>번호</th>
             <th>이름</th>
             <th>초기 PIN</th>
