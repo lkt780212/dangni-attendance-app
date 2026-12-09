@@ -1,52 +1,39 @@
-// 학교 및 반 설정 (당리중학교 기준 설정 - 현장 테스트 후 좌표·반경 조정 가능)
-const DEMO_CLASS = {
-  classId: "class-1-1",
-  className: "1학년 1반",
-  joinCode: "1-1",
-  // 당리중학교(부산 사하구 낙동대로356번길 22) 기준 위도·경도
-  schoolLat: 35.1028,
-  schoolLng: 128.9767,
-  radiusMeters: 450, // 학교 반경 허용 거리(m)
-  lateCutoffTime: "08:30" // 기본값 (교사 화면에서 변경 시 att_late_cutoff 우선 적용)
-};
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  collection,
+  query,
+  where,
+  onSnapshot
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {
+  firebaseConfig,
+  CLASS_ID,
+  DEFAULT_CLASS_DOC
+} from "./firebase-config.js";
 
-// 교사 화면에 저장된 명단이 없을 때 쓸 기본 학생 명단
-const INITIAL_STUDENTS = [
-  { id: "s1", number: 1, name: "김민준", pin: "1111" },
-  { id: "s2", number: 2, name: "이서연", pin: "2222" },
-  { id: "s3", number: 3, name: "박도윤", pin: "3333" },
-  { id: "s4", number: 4, name: "최지우", pin: "4444" }
-];
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+const classRef = doc(db, "classes", CLASS_ID);
+const studentsCol = collection(db, "students");
+const logsCol = collection(db, "attendanceLogs");
 
 const STORAGE_KEYS = {
   DEVICE_ID: "att_device_id",
-  BOUND_STUDENT: "att_bound_student",
-  LOGS: "att_logs",
-  STUDENTS: "att_students",
-  CUTOFF: "att_late_cutoff"
+  BOUND_STUDENT_ID: "att_bound_student_id"
 };
 
-// 교사 화면에서 관리 중인 최신 학생 명단 불러오기 (번호순 정렬)
-function getStudentsList() {
-  const raw = localStorage.getItem(STORAGE_KEYS.STUDENTS);
-  if (!raw) {
-    return [...INITIAL_STUDENTS].sort((a, b) => Number(a.number) - Number(b.number));
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [...INITIAL_STUDENTS];
-    return parsed.sort((a, b) => Number(a.number) - Number(b.number));
-  } catch (e) {
-    return [...INITIAL_STUDENTS];
-  }
-}
+let classData = { ...DEFAULT_CLASS_DOC };
+let studentsList = [];
+let todayLogDoc = null;
+let isWithinSchool = false;
+let unsubscribeTodayLog = null;
 
-// 현재 적용할 지각 기준 시각 가져오기
-function getCurrentCutoffTime() {
-  return localStorage.getItem(STORAGE_KEYS.CUTOFF) || DEMO_CLASS.lateCutoffTime;
-}
-
-// 고유 기기 ID 생성 또는 불러오기
 function getOrCreateDeviceId() {
   let deviceId = localStorage.getItem(STORAGE_KEYS.DEVICE_ID);
   if (!deviceId) {
@@ -56,7 +43,6 @@ function getOrCreateDeviceId() {
   return deviceId;
 }
 
-// 두 좌표 간 거리 계산 (미터 단위, Haversine 공식)
 function getDistanceMeters(lat1, lng1, lat2, lng2) {
   const toRad = (deg) => (deg * Math.PI) / 180;
   const R = 6371000;
@@ -70,7 +56,6 @@ function getDistanceMeters(lat1, lng1, lat2, lng2) {
   return R * c;
 }
 
-// 오늘 날짜 문자열 (YYYY-MM-DD)
 function getTodayStr(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -78,7 +63,6 @@ function getTodayStr(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-// 시각 문자열 포맷 (HH:MM:SS)
 function formatTimeHMS(date = new Date()) {
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
@@ -86,7 +70,6 @@ function formatTimeHMS(date = new Date()) {
   return `${hh}:${mm}:${ss}`;
 }
 
-// 지각 여부 판정 (현재 시각이 lateCutoffTime을 넘었는지 확인)
 function judgeAttendanceStatus(nowDate, cutoffHHMM) {
   const [cutH, cutM] = cutoffHHMM.split(":").map(Number);
   const cutoffDate = new Date(nowDate);
@@ -94,21 +77,7 @@ function judgeAttendanceStatus(nowDate, cutoffHHMM) {
   return nowDate.getTime() > cutoffDate.getTime() ? "late" : "present";
 }
 
-function getLogs() {
-  return JSON.parse(localStorage.getItem(STORAGE_KEYS.LOGS) || "[]");
-}
-
-function saveLog(log) {
-  const logs = getLogs();
-  logs.push(log);
-  localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
-}
-
-function findTodayLog(studentId, todayStr) {
-  return getLogs().find((item) => item.studentId === studentId && item.date === todayStr);
-}
-
-// DOM 요소 참조
+// DOM 요소
 const registerView = document.getElementById("registerView");
 const checkinView = document.getElementById("checkinView");
 const joinCodeInput = document.getElementById("joinCodeInput");
@@ -126,21 +95,24 @@ const refreshLocBtn = document.getElementById("refreshLocBtn");
 const resetLocalBtn = document.getElementById("resetLocalBtn");
 const checkinMsg = document.getElementById("checkinMsg");
 
-let isWithinSchool = false;
+function getBoundStudent() {
+  const boundId = localStorage.getItem(STORAGE_KEYS.BOUND_STUDENT_ID);
+  if (!boundId) return null;
+  return studentsList.find((s) => s.id === boundId) || null;
+}
 
-// 반 코드 입력 시 최신 학생 명단 채우기
 function populateStudentSelectByCode() {
   const code = joinCodeInput.value.trim();
-  const students = getStudentsList();
+  const prevSelected = studentSelect.value;
   studentSelect.innerHTML = "";
 
-  if (code === DEMO_CLASS.joinCode) {
+  if (code === (classData.joinCode || DEFAULT_CLASS_DOC.joinCode)) {
     const defaultOpt = document.createElement("option");
     defaultOpt.value = "";
     defaultOpt.textContent = "번호와 이름을 선택하세요";
     studentSelect.appendChild(defaultOpt);
 
-    if (students.length === 0) {
+    if (studentsList.length === 0) {
       const emptyOpt = document.createElement("option");
       emptyOpt.value = "";
       emptyOpt.textContent = "등록된 학생 명단이 없습니다";
@@ -148,10 +120,11 @@ function populateStudentSelectByCode() {
       return;
     }
 
-    students.forEach((st) => {
+    studentsList.forEach((st) => {
       const opt = document.createElement("option");
       opt.value = st.id;
       opt.textContent = `${st.number}번 ${st.name}`;
+      if (st.id === prevSelected) opt.selected = true;
       studentSelect.appendChild(opt);
     });
     registerMsg.textContent = "";
@@ -165,44 +138,36 @@ function populateStudentSelectByCode() {
 
 joinCodeInput.addEventListener("input", populateStudentSelectByCode);
 
-// 최초 1회 기기 등록 처리
-registerBtn.addEventListener("click", () => {
+registerBtn.addEventListener("click", async () => {
   const code = joinCodeInput.value.trim();
   const selectedId = studentSelect.value;
   const pin = pinInput.value.trim();
 
-  if (code !== DEMO_CLASS.joinCode) {
+  if (code !== (classData.joinCode || DEFAULT_CLASS_DOC.joinCode)) {
     registerMsg.textContent = "반 코드를 다시 확인해 주세요.";
     return;
   }
 
-  const students = getStudentsList();
-  const student = students.find((s) => s.id === selectedId);
+  const student = studentsList.find((s) => s.id === selectedId);
   if (!student) {
     registerMsg.textContent = "학생을 선택해 주세요.";
     return;
   }
   if (pin !== student.pin) {
-    registerMsg.textContent = `초기 PIN이 일치하지 않습니다. (테스트 PIN: ${student.pin})`;
+    registerMsg.textContent = "초기 PIN이 일치하지 않습니다.";
+    return;
+  }
+  if (student.deviceId && student.deviceId !== getOrCreateDeviceId()) {
+    registerMsg.textContent = "이미 다른 기기에 등록된 학생입니다. 담임교사에게 기기 초기화를 요청하세요.";
     return;
   }
 
   const deviceId = getOrCreateDeviceId();
-  const boundInfo = {
-    studentId: student.id,
-    number: student.number,
-    name: student.name,
-    classId: DEMO_CLASS.classId,
-    className: DEMO_CLASS.className,
-    deviceId,
-    boundAt: new Date().toISOString()
-  };
-
-  localStorage.setItem(STORAGE_KEYS.BOUND_STUDENT, JSON.stringify(boundInfo));
-  showCheckinScreen(boundInfo);
+  await updateDoc(doc(db, "students", student.id), { deviceId });
+  localStorage.setItem(STORAGE_KEYS.BOUND_STUDENT_ID, student.id);
+  syncViewState();
 });
 
-// 현재 위치 확인
 function checkLocation() {
   locationStatus.textContent = "현재 위치 확인 중...";
   checkinBtn.disabled = true;
@@ -213,22 +178,21 @@ function checkLocation() {
     return;
   }
 
+  const targetLat = classData.schoolLat ?? DEFAULT_CLASS_DOC.schoolLat;
+  const targetLng = classData.schoolLng ?? DEFAULT_CLASS_DOC.schoolLng;
+  const radiusMeters = classData.radiusMeters ?? DEFAULT_CLASS_DOC.radiusMeters;
+
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       const { latitude, longitude, accuracy } = pos.coords;
-      const dist = getDistanceMeters(
-        latitude,
-        longitude,
-        DEMO_CLASS.schoolLat,
-        DEMO_CLASS.schoolLng
-      );
+      const dist = getDistanceMeters(latitude, longitude, targetLat, targetLng);
 
       if (accuracy > 300) {
         locationStatus.textContent = `GPS 오차가 큽니다 (${Math.round(accuracy)}m). 실외나 창가에서 다시 확인해 주세요.`;
         return;
       }
 
-      if (dist <= DEMO_CLASS.radiusMeters) {
+      if (dist <= radiusMeters) {
         isWithinSchool = true;
         locationStatus.textContent = `당리중학교 반경 내 확인됨 (약 ${Math.round(dist)}m)`;
       } else {
@@ -245,19 +209,19 @@ function checkLocation() {
 }
 
 function updateCheckinButtonState() {
-  const boundInfo = JSON.parse(localStorage.getItem(STORAGE_KEYS.BOUND_STUDENT) || "null");
-  if (!boundInfo) return;
+  const boundStudent = getBoundStudent();
+  if (!boundStudent) return;
 
-  cutoffDisplay.textContent = getCurrentCutoffTime();
+  const cutoff = classData.lateCutoffTime || DEFAULT_CLASS_DOC.lateCutoffTime;
+  cutoffDisplay.textContent = cutoff;
 
-  const todayLog = findTodayLog(boundInfo.studentId, getTodayStr());
-  if (todayLog) {
+  if (todayLogDoc) {
     checkinBtn.disabled = true;
-    checkinBtn.textContent = `등교 완료 (${todayLog.checkedTime})`;
+    checkinBtn.textContent = `등교 완료 (${todayLogDoc.checkedTime})`;
     todayStatus.innerHTML =
-      todayLog.status === "late"
-        ? `<span class="status-badge late">지각 (${todayLog.checkedTime})</span>`
-        : `<span class="status-badge">출석 (${todayLog.checkedTime})</span>`;
+      todayLogDoc.status === "late"
+        ? `<span class="status-badge late">지각 (${todayLogDoc.checkedTime})</span>`
+        : `<span class="status-badge">출석 (${todayLogDoc.checkedTime})</span>`;
   } else {
     checkinBtn.textContent = "등교하기";
     checkinBtn.disabled = !isWithinSchool;
@@ -265,12 +229,11 @@ function updateCheckinButtonState() {
   }
 }
 
-// 등교 버튼 클릭 처리
-checkinBtn.addEventListener("click", () => {
-  const boundInfo = JSON.parse(localStorage.getItem(STORAGE_KEYS.BOUND_STUDENT) || "null");
+checkinBtn.addEventListener("click", async () => {
+  const boundStudent = getBoundStudent();
   const currentDeviceId = getOrCreateDeviceId();
 
-  if (!boundInfo || boundInfo.deviceId !== currentDeviceId) {
+  if (!boundStudent || boundStudent.deviceId !== currentDeviceId) {
     checkinMsg.textContent = "등록된 기기 정보가 일치하지 않습니다.";
     return;
   }
@@ -278,25 +241,25 @@ checkinBtn.addEventListener("click", () => {
     checkinMsg.textContent = "당리중학교 반경 안에 있을 때만 등교 체크가 가능합니다.";
     return;
   }
-
-  const now = new Date();
-  const todayStr = getTodayStr(now);
-  if (findTodayLog(boundInfo.studentId, todayStr)) {
+  if (todayLogDoc) {
     checkinMsg.textContent = "오늘은 이미 등교 체크를 완료했습니다.";
     updateCheckinButtonState();
     return;
   }
 
-  const appliedCutoffTime = getCurrentCutoffTime();
+  const now = new Date();
+  const todayStr = getTodayStr(now);
+  const appliedCutoffTime = classData.lateCutoffTime || DEFAULT_CLASS_DOC.lateCutoffTime;
   const status = judgeAttendanceStatus(now, appliedCutoffTime);
   const checkedTime = formatTimeHMS(now);
+  const logDocId = `${CLASS_ID}_${todayStr}_${boundStudent.id}`;
 
-  const log = {
-    logId: "log-" + Date.now(),
-    classId: DEMO_CLASS.classId,
-    studentId: boundInfo.studentId,
-    studentNumber: boundInfo.number,
-    studentName: boundInfo.name,
+  const logPayload = {
+    logId: logDocId,
+    classId: CLASS_ID,
+    studentId: boundStudent.id,
+    studentNumber: boundStudent.number,
+    studentName: boundStudent.name,
     date: todayStr,
     checkedTime,
     checkedAtIso: now.toISOString(),
@@ -305,8 +268,7 @@ checkinBtn.addEventListener("click", () => {
     checkedByDeviceId: currentDeviceId
   };
 
-  saveLog(log);
-  updateCheckinButtonState();
+  await setDoc(doc(db, "attendanceLogs", logDocId), logPayload);
   checkinMsg.textContent =
     status === "late"
       ? `${checkedTime}에 체크되었습니다. (지각 기준 ${appliedCutoffTime} 초과)`
@@ -315,53 +277,78 @@ checkinBtn.addEventListener("click", () => {
 
 refreshLocBtn.addEventListener("click", checkLocation);
 
-resetLocalBtn.addEventListener("click", () => {
-  localStorage.removeItem(STORAGE_KEYS.BOUND_STUDENT);
+resetLocalBtn.addEventListener("click", async () => {
+  const boundId = localStorage.getItem(STORAGE_KEYS.BOUND_STUDENT_ID);
+  if (boundId) {
+    await updateDoc(doc(db, "students", boundId), { deviceId: "" }).catch(() => {});
+  }
+  localStorage.removeItem(STORAGE_KEYS.BOUND_STUDENT_ID);
   registerMsg.textContent = "";
   checkinMsg.textContent = "";
-  showRegisterScreen();
+  syncViewState();
 });
 
-// 다른 탭에서 교사 화면이 명단이나 기준 시각, 기기 등록을 바꿨을 때 반영
-window.addEventListener("storage", (e) => {
-  if (e.key === STORAGE_KEYS.STUDENTS) {
-    if (!registerView.classList.contains("hidden") && joinCodeInput.value.trim()) {
+function subscribeTodayLog(studentId) {
+  if (unsubscribeTodayLog) unsubscribeTodayLog();
+  const todayStr = getTodayStr();
+  const q = query(
+    logsCol,
+    where("classId", "==", CLASS_ID),
+    where("studentId", "==", studentId),
+    where("date", "==", todayStr)
+  );
+  unsubscribeTodayLog = onSnapshot(q, (snap) => {
+    todayLogDoc = snap.empty ? null : snap.docs[0].data();
+    updateCheckinButtonState();
+  });
+}
+
+function syncViewState() {
+  const boundStudent = getBoundStudent();
+  const currentDeviceId = getOrCreateDeviceId();
+
+  if (boundStudent && boundStudent.deviceId === currentDeviceId) {
+    registerView.classList.add("hidden");
+    checkinView.classList.remove("hidden");
+    studentSummary.textContent = `${classData.className || DEFAULT_CLASS_DOC.className} · ${boundStudent.number}번 ${boundStudent.name}`;
+    subscribeTodayLog(boundStudent.id);
+    updateCheckinButtonState();
+    checkLocation();
+  } else {
+    if (unsubscribeTodayLog) unsubscribeTodayLog();
+    todayLogDoc = null;
+    localStorage.removeItem(STORAGE_KEYS.BOUND_STUDENT_ID);
+    registerView.classList.remove("hidden");
+    checkinView.classList.add("hidden");
+    if (joinCodeInput.value.trim()) {
       populateStudentSelectByCode();
     }
   }
-  if (e.key === STORAGE_KEYS.CUTOFF || e.key === STORAGE_KEYS.LOGS) {
-    updateCheckinButtonState();
-  }
-  if (e.key === STORAGE_KEYS.BOUND_STUDENT && !e.newValue) {
-    showRegisterScreen();
-  }
-});
-
-function showRegisterScreen() {
-  registerView.classList.remove("hidden");
-  checkinView.classList.add("hidden");
-  getOrCreateDeviceId();
-  if (joinCodeInput.value.trim()) {
-    populateStudentSelectByCode();
-  }
 }
 
-function showCheckinScreen(boundInfo) {
-  registerView.classList.add("hidden");
-  checkinView.classList.remove("hidden");
-  studentSummary.textContent = `${boundInfo.className} · ${boundInfo.number}번 ${boundInfo.name}`;
-  cutoffDisplay.textContent = getCurrentCutoffTime();
-  updateCheckinButtonState();
-  checkLocation();
-}
-
-// 초기 진입
-(function init() {
+(async function initStudent() {
   getOrCreateDeviceId();
-  const boundInfo = JSON.parse(localStorage.getItem(STORAGE_KEYS.BOUND_STUDENT) || "null");
-  if (boundInfo) {
-    showCheckinScreen(boundInfo);
-  } else {
-    showRegisterScreen();
+
+  const snap = await getDoc(classRef);
+  if (snap.exists()) {
+    classData = { ...DEFAULT_CLASS_DOC, ...snap.data() };
   }
+
+  onSnapshot(classRef, (cSnap) => {
+    if (cSnap.exists()) {
+      classData = { ...DEFAULT_CLASS_DOC, ...cSnap.data() };
+      updateCheckinButtonState();
+    }
+  });
+
+  const sq = query(studentsCol, where("classId", "==", CLASS_ID));
+  onSnapshot(sq, (sSnap) => {
+    studentsList = sSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => Number(a.number) - Number(b.number));
+    if (!registerView.classList.contains("hidden") && joinCodeInput.value.trim()) {
+      populateStudentSelectByCode();
+    }
+    syncViewState();
+  });
 })();
