@@ -6,7 +6,7 @@ const DEMO_CLASS = {
   // 당리중학교(부산 사하구 낙동대로356번길 22) 기준 위도·경도
   schoolLat: 35.1028,
   schoolLng: 128.9767,
-  radiusMeters: 200, // 학교 반경 허용 거리(m)
+  radiusMeters: 450, // 학교 반경 허용 거리(m)
   lateCutoffTime: "08:30" // 기본값 (교사 화면에서 변경 시 att_late_cutoff 우선 적용)
 };
 
