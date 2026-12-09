@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>담임 출석 현황판</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
+      background: #f1f5f9;
+      margin: 0;
+      padding: 24px;
+      color: #0f172a;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+    .header-card, .panel {
+      background: #ffffff;
+      border-radius: 16px;
+      padding: 20px 24px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+      margin-bottom: 18px;
+    }
+    .top-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 22px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 18px;
+    }
+    .sub {
+      color: #64748b;
+      font-size: 14px;
+    }
+    .cutoff-box {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 10px 14px;
+      border-radius: 12px;
+    }
+    .cutoff-box label {
+      font-size: 13px;
+      font-weight: 700;
+    }
+    input[type="time"], input[type="date"], input[type="number"], input[type="text"] {
+      padding: 8px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .stat-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .stat-label {
+      font-size: 12px;
+      color: #64748b;
+      margin-bottom: 4px;
+    }
+    .stat-value {
+      font-size: 22px;
+      font-weight: 800;
+    }
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .filter-group, .student-form {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .student-form {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 12px;
+      border-radius: 12px;
+      margin-bottom: 14px;
+    }
+    .student-form input[type="number"] {
+      width: 90px;
+    }
+    .student-form input[type="text"] {
+      width: 160px;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-save, .btn-add {
+      background: #2563eb;
+      color: #fff;
+    }
+    .btn-filter {
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .btn-filter.active {
+      background: #0f172a;
+      color: #fff;
+    }
+    .btn-manual {
+      background: #16a34a;
+      color: #fff;
+    }
+    .btn-reset-dev, .btn-delete {
+      background: #fee2e2;
+      color: #b91c1c;
+    }
+    .btn-manual:disabled, .btn-reset-dev:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px 10px;
+      border-bottom: 1px solid #e2e8f0;
+      vertical-align: middle;
+    }
+    th {
+      color: #475569;
+      font-size: 13px;
+      background: #f8fafc;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .b-present {
+      background: #dcfce7;
+      color: #15803d;
+    }
+    .b-late {
+      background: #fee2e2;
+      color: #b91c1c;
+    }
+    .b-manual {
+      background: #dbeafe;
+      color: #1d4ed8;
+    }
+    .b-none {
+      background: #f1f5f9;
+      color: #64748b;
+    }
+    .device-tag {
+      font-family: monospace;
+      font-size: 12px;
+      color: #334155;
+      background: #f1f5f9;
+      padding: 3px 7px;
+      border-radius: 6px;
+    }
+    .msg {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #2563eb;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header-card">
+      <div class="top-row">
+        <div>
+          <h1 id="classTitle">1학년 1반 출석 현황판</h1>
+          <div class="sub">반 코드: <strong id="joinCodeText">1-1</strong> · 학생이 체크한 시각과 지각 여부가 반영됩니다.</div>
+        </div>
+
+        <div class="cutoff-box">
+          <label for="datePicker">조회일</label>
+          <input id="datePicker" type="date" />
+
+          <label for="cutoffInput">지각 기준 시각</label>
+          <input id="cutoffInput" type="time" />
+          <button id="saveCutoffBtn" class="btn-save">기준 저장</button>
+        </div>
+      </div>
+
+      <div class="summary-grid">
+        <div class="stat-box">
+          <div class="stat-label">전체 인원</div>
+          <div class="stat-value" id="countTotal">0명</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">정상 출석</div>
+          <div class="stat-value" id="countPresent">0명</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">지각</div>
+          <div class="stat-value" id="countLate">0명</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">미등교</div>
+          <div class="stat-value" id="countNone">0명</div>
+        </div>
+      </div>
+      <div id="teacherMsg" class="msg"></div>
+    </div>
+
+    <div class="panel">
+      <div class="controls-bar">
+        <div class="filter-group">
+          <button class="btn-filter active" data-filter="all">전체</button>
+          <button class="btn-filter" data-filter="present">출석</button>
+          <button class="btn-filter" data-filter="late">지각</button>
+          <button class="btn-filter" data-filter="manual">수동체크</button>
+          <button class="btn-filter" data-filter="none">미등교</button>
+        </div>
+        <button id="refreshBtn" class="btn-filter">현황 새로고침</button>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>번호</th>
+            <th>이름</th>
+            <th>출석 상태</th>
+            <th>체크 시각</th>
+            <th>적용 기준</th>
+            <th>등록 기기</th>
+            <th>담임 처리</th>
+          </tr>
+        </thead>
+        <tbody id="attendanceTableBody"></tbody>
+      </table>
+    </div>
+
+    <!-- 우리 반 학생 명단 저장·관리 영역 -->
+    <div class="panel">
+      <h2>우리 반 학생 명단 관리</h2>
+      <div class="sub" style="margin-bottom: 12px;">
+        학생을 추가하거나 삭제하면 저장되며, 학생 기기 등록 화면 명단에도 반영됩니다.
+      </div>
+
+      <div class="student-form">
+        <input id="newStudentNumber" type="number" min="1" placeholder="번호 (예: 5)" />
+        <input id="newStudentName" type="text" placeholder="이름 (예: 정수아)" />
+        <input id="newStudentPin" type="text" maxlength="4" placeholder="초기 PIN 4자리 (예: 5555)" style="width: 170px;" />
+        <button id="addStudentBtn" class="btn-add">학생 추가 및 저장</button>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>번호</th>
+            <th>이름</th>
+            <th>초기 PIN</th>
+            <th>명단 관리</th>
+          </tr>
+        </thead>
+        <tbody id="studentRosterBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="teacher.js"></script>
+</body>
+</html>
